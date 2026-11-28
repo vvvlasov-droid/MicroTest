@@ -2,8 +2,8 @@
 1 ICON "../../assets/icon.ico"
 1 RT_MANIFEST "launcher.manifest"
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,1,16,0
- PRODUCTVERSION 0,1,16,0
+ FILEVERSION 2,0,0,0
+ PRODUCTVERSION 2,0,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0
  FILEOS 0x40004L
@@ -15,11 +15,11 @@ BEGIN
   BEGIN
    VALUE "CompanyName", "MicroTest"
    VALUE "FileDescription", "МикроТест — система тестирования студентов"
-   VALUE "FileVersion", "0.1.16"
+   VALUE "FileVersion", "2.0"
    VALUE "InternalName", "MicroTest"
    VALUE "OriginalFilename", "MicroTest.exe"
    VALUE "ProductName", "МикроТест"
-   VALUE "ProductVersion", "0.1.16"
+   VALUE "ProductVersion", "2.0"
    VALUE "LegalCopyright", "GPL-3.0-or-later"
   END
  END
