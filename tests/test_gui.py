@@ -590,3 +590,57 @@ class GuiTests(unittest.TestCase):
    self.assertEqual(window.key, store.login(teacher, 'BankPass1'))
    window.close()
    store.db.close()
+
+ def test_update_startup_choices_and_notifications(self):
+  from pathlib import Path
+  from unittest.mock import patch
+  from PyQt6.QtCore import QTimer
+  from PyQt6.QtWidgets import QMessageBox
+  from microtest import updater
+
+  with tempfile.TemporaryDirectory() as directory:
+   store = Store(directory)
+   window = MainWindow(store)
+   window.show()
+   target = updater.Installation(Path(directory) / 'MicroTest.AppImage', False)
+
+   def choose(text):
+    def click():
+     dialog = QApplication.activeModalWidget()
+     if isinstance(dialog, QMessageBox):
+      next(button for button in dialog.buttons() if button.text() == text).click()
+    QTimer.singleShot(0, click)
+
+   with patch.object(updater, 'installation', return_value=target), \
+        patch.object(updater, 'online', return_value=False) as online, \
+        patch.object(updater, 'latest_release', return_value=None) as latest, \
+        patch.object(updater, 'install_release') as install, \
+        patch.object(QMessageBox, 'information') as info, \
+        patch.object(QMessageBox, 'warning') as warn, \
+        patch.object(window, 'run_operation', side_effect=lambda _, action: action(lambda *_: None)):
+    self.assertFalse(window.startup_update())
+    latest.assert_not_called()
+    online.return_value = True
+    choose('Позже')
+    self.assertFalse(window.startup_update())
+    latest.assert_not_called()
+    choose('Да')
+    self.assertFalse(window.startup_update())
+    latest.assert_called_once_with(target)
+    self.assertIn('последняя версия', info.call_args.args[2])
+
+    choose('Проверять и устанавливать обновления автоматически')
+    self.assertFalse(window.startup_update())
+    self.assertEqual(latest.call_count, 2)
+
+    latest.side_effect = updater.UpdateError('Ошибка тестового обновления')
+    self.assertFalse(window.startup_update())
+    self.assertIn('Ошибка тестового обновления', warn.call_args.args[2])
+    install.assert_not_called()
+
+    latest.side_effect = None
+    latest.return_value = updater.Download('2.1', 'https://github.com/asset', 100, 'a' * 64)
+    self.assertTrue(window.startup_update())
+    install.assert_called_once()
+   window.close()
+   store.db.close()
