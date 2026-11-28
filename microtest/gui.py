@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxL
     QSpinBox,QTextEdit,QFileDialog,QStackedWidget,QTableWidget,QTableWidgetItem,QHeaderView,QRadioButton,QButtonGroup,
     QScrollArea,QGridLayout,QFrame,QCheckBox,QSplashScreen,QProgressBar)
 from .core import Store, UserError, uid, validate_question, parse_gift, correct_options, report_expiry, recommended_grade
+from . import __version__, updater
 
 REPORT_NOTICE = 'Отчёты автоматически удаляются из программы через 30 дней после теста. Срок хранения выгруженных файлов контролирует их владелец.'
 
@@ -358,23 +359,18 @@ class QuestionEditor(QDialog):
         self.accept()
 
 
-class BankOperation(QThread):
+class BackgroundOperation(QThread):
     progress = pyqtSignal(str, int)
 
-    def __init__(self, store_path, operation, parent):
+    def __init__(self, operation, parent):
         super().__init__(parent)
-        self.store_path = store_path
         self.operation = operation
         self.result = None
         self.error = None
 
     def run(self):
         try:
-            store = Store(self.store_path)
-            try:
-                self.result = self.operation(store, self.progress.emit)
-            finally:
-                store.db.close()
+            self.result = self.operation(self.progress.emit)
         except Exception as error:
             self.error = error
 
@@ -441,31 +437,92 @@ class MainWindow(QMainWindow):
         self.login_screen()
 
     def run_bank_operation(self, title, operation):
-        worker = BankOperation(self.store.path, operation, self)
-        dialog = OperationProgress(self, title)
-        delay = QTimer(dialog)
-        delay.setSingleShot(True)
-        delay.timeout.connect(dialog.show)
+        def work(progress):
+            store = Store(self.store.path)
+            try:
+                return operation(store, progress)
+            finally:
+                store.db.close()
+        return self.run_operation(title, work)
+
+    def run_operation(self, title, operation):
+        worker = BackgroundOperation(operation, self)
+        dialog = OperationProgress(self, title) if title else None
+        delay = QTimer(self)
         loop = QEventLoop()
-        worker.progress.connect(dialog.update_progress)
+        if dialog:
+            delay.setSingleShot(True)
+            delay.timeout.connect(dialog.show)
+            worker.progress.connect(dialog.update_progress)
         worker.finished.connect(loop.quit)
         self.operation_active = True
         self.setEnabled(False)
         try:
-            delay.start(350)
+            if dialog:
+                delay.start(350)
             worker.start()
             loop.exec()
         finally:
             delay.stop()
             worker.wait()
-            dialog.hide()
+            delay.deleteLater()
+            if dialog:
+                dialog.hide()
+                dialog.deleteLater()
             self.setEnabled(True)
             self.operation_active = False
-            dialog.deleteLater()
             worker.deleteLater()
         if worker.error is not None:
             raise worker.error
         return worker.result
+
+    def startup_update(self):
+        try:
+            target = updater.installation()
+            if target is None or not self.run_operation(None, lambda _: updater.online()):
+                return False
+            settings = QSettings(str(self.store.path / 'updates.ini'), QSettings.Format.IniFormat)
+            if not settings.value('automatic', False, type=bool):
+                dialog = QMessageBox(self)
+                dialog.setWindowTitle('Обновление МикроТест')
+                dialog.setText('Проверить наличие обновления на GitHub?')
+                yes = dialog.addButton('Да', QMessageBox.ButtonRole.AcceptRole)
+                later = dialog.addButton('Позже', QMessageBox.ButtonRole.RejectRole)
+                automatic = dialog.addButton('Проверять и устанавливать обновления автоматически',
+                                             QMessageBox.ButtonRole.ActionRole)
+                dialog.setDefaultButton(later)
+                dialog.setEscapeButton(later)
+                dialog.exec()
+                choice = dialog.clickedButton()
+                dialog.deleteLater()
+                if choice == automatic:
+                    settings.setValue('automatic', True)
+                    settings.sync()
+                    if settings.status() != QSettings.Status.NoError:
+                        raise updater.UpdateError('Не удалось сохранить режим автообновления.')
+                elif choice != yes:
+                    return False
+
+            def update(progress):
+                progress('Проверяем версии на GitHub…', -1)
+                release = updater.latest_release(target)
+                if release:
+                    updater.install_release(target, release, progress)
+                return release
+
+            release = self.run_operation('Обновление МикроТест', update)
+        except updater.UpdateError as error:
+            QMessageBox.warning(self, 'Обновление МикроТест', str(error))
+            return False
+        except Exception:
+            logging.exception('Ошибка обновления МикроТест')
+            QMessageBox.warning(self, 'Обновление МикроТест',
+                                'Не удалось проверить или установить обновление. Подробности в microtest.log.')
+            return False
+        if release is None:
+            QMessageBox.information(self, 'Обновление МикроТест', 'У вас установлена последняя версия.')
+            return False
+        return True
     def base(self,title,subtitle='',back=None):
         w=QWidget(); lay=QVBoxLayout(w); lay.setContentsMargins(30,24,30,24); lay.setSpacing(16)
         header=QHBoxLayout(); ico=QLabel(); ico.setPixmap(QPixmap(str(ASSETS/'icon.png')).scaled(48,48,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)); header.addWidget(ico)
@@ -1147,18 +1204,34 @@ def show_startup(window):
 
 def run():
     app=QApplication(sys.argv); app.setApplicationName('МикроТест'); app.setOrganizationName('MicroTest')
+    app.setApplicationVersion(__version__)
     app.setWindowIcon(QIcon(str(ASSETS / 'icon.png')))
     app.setDesktopFileName('microtest')
     from PyQt6.QtCore import QTranslator, QLibraryInfo, QLocale
     translation=QTranslator(app)
     if translation.load(QLocale('ru_RU'),'qtbase','_',QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):app.installTranslator(translation)
+    probe = next((arg for arg in sys.argv if arg.startswith('--update-probe=')), None)
+    if probe:
+        directory = os.environ.get('MICROTEST_UPDATE_PROBE_DIR')
+        if not directory or probe.split('=', 1)[1] != __version__:
+            return 1
+        store = Store(directory)
+        try:
+            window = MainWindow(store)
+            window.show()
+            app.processEvents()
+            window.close()
+        finally:
+            store.db.close()
+        return 0
     if os.environ.get('MICROTEST_DATA_DIR'):path=Path(os.environ['MICROTEST_DATA_DIR'])
     elif os.name=='nt':path=Path(sys.executable).resolve().parent/'data'
     else:path=Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation))
     path.mkdir(parents=True,exist_ok=True)
     logging.basicConfig(filename=path/'microtest.log',level=logging.ERROR,encoding='utf-8')
     lock=QLockFile(str(path/'application.lock')); lock.setStaleLockTime(30000)
-    if not lock.tryLock(0):QMessageBox.warning(None,'МикроТест','Программа уже запущена для этого хранилища.'); return 1
+    after_update = '--after-update' in sys.argv
+    if not lock.tryLock(15000 if after_update else 0):QMessageBox.warning(None,'МикроТест','Программа уже запущена для этого хранилища.'); return 1
     try:
         store = Store(path)
     except (UserError, OSError) as error:
@@ -1191,6 +1264,16 @@ def run():
         ))
         maintain_reports()
 
-    QTimer.singleShot(2100, prepare_storage)
+    def startup_tasks():
+        if not after_update and '--smoke-test' not in sys.argv and window.startup_update():
+            app.quit()
+        else:
+            prepare_storage()
+
+    QTimer.singleShot(2100, startup_tasks)
     if '--smoke-test' in sys.argv:QTimer.singleShot(2800,app.quit)
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        store.db.close()
+        lock.unlock()
