@@ -13,4 +13,4 @@ if [ ! -f "$BUILD/runtime-x86_64" ]; then
 fi
 chmod +x "$BUILD/appimagetool.AppImage"
 (cd "$BUILD" && ./appimagetool.AppImage --appimage-extract)
-ARCH=x86_64 "$BUILD/squashfs-root/AppRun" --runtime-file "$BUILD/runtime-x86_64" --no-appstream "$BUILD/MicroTest.AppDir" "$ROOT/../MicroTest-0.1.16-x86_64.AppImage"
+ARCH=x86_64 "$BUILD/squashfs-root/AppRun" --runtime-file "$BUILD/runtime-x86_64" --no-appstream "$BUILD/MicroTest.AppDir" "$ROOT/../MicroTest-2.0-x86_64.AppImage"

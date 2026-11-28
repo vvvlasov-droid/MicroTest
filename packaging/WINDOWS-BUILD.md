@@ -1,6 +1,6 @@
-# Windows Portable 0.1.16
+# Windows Portable 2.0
 
-Пакет собирается на Linux из официальной CPython Embedded distribution и Windows wheels. Это отдельная сборка, не кросс-компиляция PyInstaller. Приложение и банки совместимы с Ubuntu 0.1.16.
+Пакет собирается на Linux из официальной CPython Embedded distribution и Windows wheels. Это отдельная сборка, не кросс-компиляция PyInstaller. Приложение и банки совместимы с Ubuntu 2.0.
 
 ## Компоненты
 
@@ -32,7 +32,7 @@ python3 packaging/build_windows_portable.py /absolute/path/windows-build
 
 ## Статус проверки
 
-Сборка 0.1.16 упакована для Windows x64. Под Linux прошли 37 тестов. Запуск обновлённой сборки под Windows ещё предстоит проверить.
+Сборка 2.0 упакована для Windows x64. Под Linux прошли 43 теста. Запуск обновлённой сборки под Windows ещё предстоит проверить.
 
 ## Исходники библиотек
 
