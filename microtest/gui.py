@@ -4,6 +4,7 @@ import csv
 import io
 import logging
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -14,7 +15,7 @@ from PyQt6.QtCore import Qt, QTimer, QSize, QEvent, QStandardPaths, QSettings, Q
 from PyQt6.QtGui import QPixmap, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QComboBox,
     QLineEdit,QDialog,QFormLayout,QDialogButtonBox,QMessageBox,QInputDialog,QListWidget,QListWidgetItem,QAbstractItemView,
-    QSpinBox,QTextEdit,QFileDialog,QStackedWidget,QTableWidget,QTableWidgetItem,QHeaderView,QRadioButton,QButtonGroup,
+    QSpinBox,QTextBrowser,QTextEdit,QFileDialog,QStackedWidget,QTableWidget,QTableWidgetItem,QHeaderView,QRadioButton,QButtonGroup,
     QScrollArea,QGridLayout,QFrame,QCheckBox,QSplashScreen,QProgressBar)
 from .core import Store, UserError, uid, validate_question, parse_gift, correct_options, report_expiry, recommended_grade
 from . import __version__, updater
@@ -81,9 +82,57 @@ def theme_style(theme):
 
 STYLE = theme_style('ivory')
 
+BUTTON_TIPS = {
+    'Помощь': 'Открыть иллюстрированное руководство (F1).',
+    'Оформление…': 'Выбрать цветовую палитру программы.',
+    'Сменить пользователя': 'Вернуться к выбору пользователя.',
+    'Продолжить': 'Войти под выбранным пользователем.',
+    'Добавить пользователя': 'Зарегистрировать преподавателя или студента.',
+    'Создать предмет': 'Добавить предмет с собственным банком вопросов.',
+    'Импорт банка': 'Открыть защищённый банк вопросов из файла .mtbank.',
+    'Настройки…': 'Сменить пароль для банков или для разблокировки теста.',
+    'Открыть предмет': 'Открыть темы и вопросы выбранного предмета.',
+    'Удалить предмет…': 'Удалить выбранный предмет, его вопросы и результаты.',
+    '← Мои предметы': 'Вернуться в кабинет преподавателя.',
+    'Настройки': 'Изменить время, количество вопросов и число попыток.',
+    'Экспорт банка': 'Сохранить банк в защищённый паролем файл .mtbank.',
+    'Отчёты': 'Посмотреть результаты тестирования по этому предмету.',
+    'Добавить тему': 'Создать тему в текущем предмете.',
+    'Переименовать тему': 'Изменить название выбранной темы.',
+    'Удалить тему': 'Удалить выбранную тему и её вопросы.',
+    'Добавить вопрос': 'Открыть редактор нового вопроса.',
+    'Изменить': 'Открыть редактор выбранного вопроса.',
+    'Удалить': 'Удалить выделенные вопросы после подтверждения.',
+    'GIFT → в тему': 'Импортировать вопросы из файла GIFT в выбранную тему.',
+    'Дублировать вопрос': 'Создать копию выбранного вопроса в той же теме.',
+    'Копировать': 'Запомнить выделенные вопросы для вставки в другую тему.',
+    'Вставить в тему': 'Добавить копии вопросов в выбранную тему.',
+    'Вставить из буфера': 'Вставить скопированное изображение из буфера обмена.',
+    'Загрузить изображение с метками': 'Выбрать файл с размеченным изображением.',
+    '← К предмету': 'Вернуться к темам и вопросам предмета.',
+    'Подробнее': 'Открыть подробности проверки ответов выбранного студента.',
+    'Изменить запись': 'Открыть редактирование выбранной записи отчёта.',
+    'Удалить выбранные…': 'Удалить выделенные отчёты после подтверждения.',
+    'Сохранить .mtreport': 'Выгрузить отчёты в защищённый файл .mtreport.',
+    'Открыть .mtreport': 'Прочитать защищённый файл отчётов этого предмета.',
+    'CSV': 'Сохранить таблицу результатов в файл CSV.',
+    'Начать тест': 'Начать попытку по выбранным темам.',
+    'Разблокировать': 'Ввести пароль разблокировки владельца предмета.',
+    'Покинуть окно…': 'Свернуть окно с блокировкой теста после подтверждения.',
+    'Увеличить изображение': 'Открыть рисунок в полном размере.',
+    '← Назад': 'Перейти к предыдущему вопросу.',
+    'Далее →': 'Перейти к следующему вопросу.',
+    'Завершить тест': 'Открыть подтверждение завершения попытки.',
+    'Закрыть изображение': 'Вернуться к вопросу.',
+    'Отчёт для студента': 'Посмотреть вопросы, на которые дан неверный ответ.',
+    'К выбору предмета': 'Вернуться к выбору предмета и тем.',
+    'Закрыть': 'Закрыть текущее окно.',
+}
 
-def button(text, fn, secondary=False):
+
+def button(text, fn, secondary=False, *, tip=None):
     b=QPushButton(text); b.clicked.connect(lambda: guarded(fn));
+    b.setToolTip(tip or BUTTON_TIPS[text])
     if secondary: b.setObjectName('secondary')
     return b
 
@@ -110,6 +159,8 @@ def dialog_buttons(d, layout):
     bb=QDialogButtonBox(QDialogButtonBox.StandardButton.Save|QDialogButtonBox.StandardButton.Cancel)
     bb.button(QDialogButtonBox.StandardButton.Save).setText('Сохранить')
     bb.button(QDialogButtonBox.StandardButton.Cancel).setText('Отмена')
+    bb.button(QDialogButtonBox.StandardButton.Save).setToolTip('Сохранить данные из этой формы.')
+    bb.button(QDialogButtonBox.StandardButton.Cancel).setToolTip('Закрыть форму без сохранения.')
     bb.accepted.connect(lambda: guarded(d.validate_accept)); bb.rejected.connect(d.reject); layout.addWidget(bb)
 
 
@@ -216,7 +267,8 @@ class QuestionEditor(QDialog):
             self.image_labels.append(preview)
             box.addWidget(preview)
             actions=QHBoxLayout()
-            actions.addWidget(button(f'Выбрать рисунок {i+1}',lambda i=i:self.pick_image(i),True))
+            actions.addWidget(button(f'Выбрать рисунок {i+1}', lambda i=i:self.pick_image(i), True,
+                                     tip=f'Загрузить изображение для варианта {i+1}.'))
             actions.addWidget(button('Вставить из буфера',lambda i=i:self.paste_image(i),True))
             box.addLayout(actions)
             grid.addLayout(box,i//2,i%2)
@@ -424,6 +476,45 @@ class ReportDetailsDialog(QDialog):
             self.expiry_timer.stop()
 
 
+class HelpDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle('Помощь — МикроТест')
+        self.setMinimumSize(940, 520)
+        self.resize(1060, 760)
+        directory = ASSETS / 'help'
+        guide = (directory / 'guide.html').read_text(encoding='utf-8')
+        self.sections = re.findall(r'<h1>([^<]+)</h1>(.*?)(?=<h1>|\Z)', guide, re.DOTALL)
+        if not self.sections:
+            raise UserError('Руководство не содержит разделов.')
+
+        layout = QVBoxLayout(self)
+        row = QHBoxLayout()
+        layout.addLayout(row, 1)
+        navigation = QListWidget()
+        navigation.setAccessibleName('Разделы помощи')
+        navigation.setFixedWidth(236)
+        navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        navigation.setWordWrap(True)
+        navigation.addItems([title for title, _ in self.sections])
+        row.addWidget(navigation)
+        self.reader = QTextBrowser()
+        self.reader.setAccessibleName('Текст руководства')
+        self.reader.setSearchPaths([str(directory)])
+        self.reader.setOpenLinks(False)
+        row.addWidget(self.reader, 1)
+        layout.addWidget(button('Закрыть', self.accept, True), alignment=Qt.AlignmentFlag.AlignRight)
+        navigation.currentRowChanged.connect(self.show_section)
+        navigation.setCurrentRow(0)
+        navigation.setFocus()
+
+    def show_section(self, index):
+        if index >= 0:
+            title, body = self.sections[index]
+            self.reader.setHtml(f'<h1>{title}</h1>{body}')
+            self.reader.verticalScrollBar().setValue(0)
+
+
 class MainWindow(QMainWindow):
     def __init__(self,store):
         super().__init__(); self.store=store; self.user=None; self.key=None; self.bank=None; self.exam=None; self.locked=False; self.rendering=False; self.unlock_dialog=False
@@ -432,6 +523,8 @@ class MainWindow(QMainWindow):
         QApplication.instance().applicationStateChanged.connect(self.app_state)
         QApplication.instance().installEventFilter(self)
         self.operation_active = False
+        self.help_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F1), self)
+        self.help_shortcut.activated.connect(lambda: guarded(self.show_help))
         self.appearance = QSettings(str(store.path / 'appearance.ini'), QSettings.Format.IniFormat)
         self.setStyleSheet(theme_style(self.appearance.value('theme', 'ivory')))
         self.login_screen()
@@ -490,6 +583,9 @@ class MainWindow(QMainWindow):
                 later = dialog.addButton('Позже', QMessageBox.ButtonRole.RejectRole)
                 automatic = dialog.addButton('Проверять и устанавливать обновления автоматически',
                                              QMessageBox.ButtonRole.ActionRole)
+                yes.setToolTip('Проверить и установить доступное обновление.')
+                later.setToolTip('Отложить проверку до следующего запуска.')
+                automatic.setToolTip('Сохранить автоматическую проверку и установку при запуске.')
                 dialog.setDefaultButton(later)
                 dialog.setEscapeButton(later)
                 dialog.exec()
@@ -528,9 +624,20 @@ class MainWindow(QMainWindow):
         header=QHBoxLayout(); ico=QLabel(); ico.setPixmap(QPixmap(str(ASSETS/'icon.png')).scaled(48,48,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)); header.addWidget(ico)
         col=QVBoxLayout(); col.addWidget(label(title,'title')); col.addWidget(label(subtitle,'subtitle')); header.addLayout(col,1)
         if self.exam is None:
+            header.addWidget(button('Помощь', self.show_help, True))
             header.addWidget(button('Оформление…', self.choose_theme, True))
         if back: header.addWidget(button('Сменить пользователя',back,True))
         lay.addLayout(header); self.setCentralWidget(w); return lay
+
+    def show_help(self):
+        if self.exam or self.operation_active:
+            return
+        dialog = HelpDialog(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
     def choose_theme(self):
         theme = self.appearance.value('theme', 'ivory')
         identifiers = list(THEME_LABELS)
@@ -899,9 +1006,7 @@ class MainWindow(QMainWindow):
         content.addStretch()
         scroll.setWidget(page)
         layout.addWidget(scroll)
-        close = QPushButton('Закрыть')
-        close.setObjectName('secondary')
-        close.clicked.connect(dialog.accept)
+        close = button('Закрыть', dialog.accept, True)
         layout.addWidget(close)
         try:
             dialog.exec()
@@ -1102,8 +1207,7 @@ class MainWindow(QMainWindow):
         content.addStretch()
         scroll.setWidget(page)
         layout.addWidget(scroll)
-        close = QPushButton('Закрыть')
-        close.clicked.connect(dialog.accept)
+        close = button('Закрыть', dialog.accept)
         layout.addWidget(close)
         dialog.exec()
         dialog.deleteLater()
