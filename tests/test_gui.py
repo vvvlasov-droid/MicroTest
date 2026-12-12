@@ -644,3 +644,50 @@ class GuiTests(unittest.TestCase):
     install.assert_called_once()
    window.close()
    store.db.close()
+
+ def test_help_opens_with_local_illustrations_and_hover_tip(self):
+  from PyQt6.QtCore import QEvent, QTimer, QUrl
+  from PyQt6.QtGui import QHelpEvent, QTextDocument
+  from PyQt6.QtWidgets import QListWidget, QPushButton, QToolTip
+  from microtest.gui import HelpDialog
+
+  with tempfile.TemporaryDirectory() as directory:
+   store = Store(directory)
+   window = MainWindow(store)
+   window.show()
+   help_button = next(button for button in window.centralWidget().findChildren(QPushButton)
+                      if button.text() == 'Помощь')
+   point = help_button.rect().center()
+   QApplication.sendEvent(help_button, QHelpEvent(QEvent.Type.ToolTip, point, help_button.mapToGlobal(point)))
+   self.assertEqual(QToolTip.text(), help_button.toolTip())
+   QToolTip.hideText()
+
+   visited = []
+   def read_help():
+    dialog = app.activeModalWidget()
+    if isinstance(dialog, HelpDialog):
+     try:
+      navigation = dialog.findChild(QListWidget)
+      for index in range(navigation.count()):
+       navigation.setCurrentRow(index)
+       visited.append(dialog.reader.toPlainText().splitlines()[0])
+      navigation.setCurrentRow(0)
+      illustration = dialog.reader.document().resource(QTextDocument.ResourceType.ImageResource,
+                                                       QUrl('image1.png'))
+      visited.append(illustration is not None and not illustration.isNull())
+     finally:
+      dialog.accept()
+
+   QTimer.singleShot(0, read_help)
+   help_button.click()
+   self.assertEqual(visited, ['Вход и регистрация', 'Кабинет преподавателя',
+                              'Темы и настройки теста', 'Типы вопросов', 'Правка и импорт вопросов',
+                              'Прохождение теста', True])
+   window.exam = {'status': 'active'}
+   window.base('Тест')
+   self.assertNotIn('Помощь', [button.text() for button in window.centralWidget().findChildren(QPushButton)])
+   window.show_help()
+   self.assertIsNone(app.activeModalWidget())
+   window.exam = None
+   window.close()
+   store.db.close()
